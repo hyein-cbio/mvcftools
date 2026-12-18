@@ -4,6 +4,8 @@
 
 Experimental Rust CLI for sparse, bit-exact substitutions between Safetensors checkpoints (single file or sharded). Not genomic VCF or a proposed standard.
 
+![mvcftools diff records three changed values in a 4×4 U8 tensor. Applying the MVCF patch to the reference restores the exact target tensor bits.](docs/assets/mvcftools.svg)
+
 ## Quick start
 
 Use a Rust 2024 toolchain (tested with 1.95). Native compression and indexing use noodles. HTSlib is optional for external queries and compatibility tests. Use fresh output paths. Keep checkpoint inputs immutable during all operations. On Unix, output files and staged checkpoint directories created via `-o` or `index` request owner-only permissions (`0600` / `0700`); `umask` may restrict these further.

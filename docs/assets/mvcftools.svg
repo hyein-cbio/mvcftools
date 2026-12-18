@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1000" height="336" viewBox="0 0 1000 336" role="img" aria-labelledby="title desc">
+  <title id="title">mvcftools: sparse changes between Safetensors checkpoints</title>
+  <desc id="desc">For a 4 by 4 U8 tensor named w, diff records only positions 3, 10 and 16. Applying the patch to the reference restores the target tensor bit for bit.</desc>
+  <defs>
+    <rect id="cell" width="52" height="38" rx="6"/>
+    <g id="row">
+      <use xlink:href="#cell"/>
+      <use xlink:href="#cell" x="58"/>
+      <use xlink:href="#cell" x="116"/>
+      <use xlink:href="#cell" x="174"/>
+    </g>
+    <g id="grid">
+      <g fill="#22314a">
+        <use xlink:href="#row"/>
+        <use xlink:href="#row" y="44"/>
+        <use xlink:href="#row" y="88"/>
+        <use xlink:href="#row" y="132"/>
+      </g>
+      <use xlink:href="#cell" x="116"/>
+      <use xlink:href="#cell" x="58" y="88"/>
+      <use xlink:href="#cell" x="174" y="132"/>
+      <g fill="#c2d0e4">
+        <text y="26"><tspan x="26">14</tspan><tspan x="84">08</tspan><tspan x="200">B2</tspan></text>
+        <text y="70"><tspan x="26">7F</tspan><tspan x="84">32</tspan><tspan x="142">A6</tspan><tspan x="200">00</tspan></text>
+        <text y="114"><tspan x="26">E1</tspan><tspan x="142">4C</tspan><tspan x="200">55</tspan></text>
+        <text y="158"><tspan x="26">63</tspan><tspan x="84">91</tspan><tspan x="142">0A</tspan></text>
+      </g>
+    </g>
+    <path id="arrow" d="M0 0h32m-8-8 8 8-8 8" fill="none" stroke="#91a6c3" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </defs>
+  <rect width="1000" height="336" rx="18" fill="#101a2d"/>
+  <g text-anchor="middle" font-family="Arial, sans-serif" font-size="23" font-weight="bold" fill="#f2f6ff">
+    <text x="149" y="44">Reference</text>
+    <text x="500" y="44">MVCF patch</text>
+    <text x="851" y="44">Target</text>
+  </g>
+  <g font-family="Menlo, Consolas, monospace" font-size="20" text-anchor="middle">
+    <g transform="translate(36 68)" fill="#ffca80">
+      <use xlink:href="#grid"/>
+      <g fill="#101a2d" font-weight="bold">
+        <text x="142" y="26">3C</text><text x="84" y="114">80</text><text x="200" y="158">02</text>
+      </g>
+    </g>
+    <g transform="translate(738 68)" fill="#65e6cb">
+      <use xlink:href="#grid"/>
+      <g fill="#101a2d" font-weight="bold">
+        <text x="142" y="26">3D</text><text x="84" y="114">00</text><text x="200" y="158">12</text>
+      </g>
+    </g>
+    <rect x="322" y="68" width="356" height="170" rx="10" fill="#18263e" stroke="#3b4e69"/>
+    <path d="M322 110h356M322 153h356M322 196h356" stroke="#344660"/>
+    <g fill="#b7c9e2" font-size="16" font-weight="bold">
+      <text x="384" y="95">TENSOR</text><text x="469" y="95">POS</text>
+      <text x="550" y="95">REF</text><text x="632" y="95">ALT</text>
+    </g>
+    <g fill="#f2f6ff">
+      <text x="384" y="138">w</text><text x="469" y="138">3</text>
+      <text x="384" y="181">w</text><text x="469" y="181">10</text>
+      <text x="384" y="224">w</text><text x="469" y="224">16</text>
+    </g>
+    <g fill="#ffca80"><text x="550" y="138">3C</text><text x="550" y="181">80</text><text x="550" y="224">02</text></g>
+    <g fill="#65e6cb"><text x="632" y="138">3D</text><text x="632" y="181">00</text><text x="632" y="224">12</text></g>
+  </g>
+  <path d="M36 263h928" stroke="#344660"/>
+  <g font-family="Menlo, Consolas, monospace" font-size="19" fill="#e1eaf8">
+    <text x="55" y="307"><tspan fill="#ffca80" font-weight="bold">diff</tspan> reference target</text>
+    <use xlink:href="#arrow" x="320" y="300"/>
+    <text x="371" y="307">patch</text>
+    <text x="547" y="307"><tspan fill="#65e6cb" font-weight="bold">apply</tspan> reference patch</text>
+    <use xlink:href="#arrow" x="810" y="300"/>
+    <text x="860" y="307">target</text>
+  </g>
+</svg>
