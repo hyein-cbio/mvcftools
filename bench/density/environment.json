@@ -1,0 +1,17 @@
+{
+  "platform": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "python": "3.15.3 | packaged by conda-forge | (main, Dec 13 2026, 06:53:52) [Clang 21.1.8 ]",
+  "numpy": "2.5.5",
+  "zstd_backend": "compression.zstd",
+  "zstd_version": [
+    1,
+    6,
+    0
+  ],
+  "seed": 42,
+  "profile_only": false,
+  "repeat": 5,
+  "source": "synthetic",
+  "binary_sha256": "0fc9d68387a3400af47a1986edcd5c086481455e4624ca1567a11fdfd236b9c3",
+  "version": "mvcftools 0.1.1"
+}

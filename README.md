@@ -49,7 +49,9 @@ reference: a new file or a new directory containing shards and the index,
 output checkpoint of free space. Diff streams tensor data in two 1 MiB buffers,
 caching up to 8 MiB of text records. If the cache fills, it re-reads only
 changed 64 KiB blocks using a bitmap (two bytes per started MiB per tensor).
-See [measurements and reproduction](bench/README.md).
+The 8 MiB budget limits cached text, not process RSS. See the
+[whole-checkpoint measurement](bench/README.md#whole-checkpoint) and
+[density and locality sweep](bench/README.md#streaming-diff-by-density-and-locality).
 
 ## Inspect and validate
 
