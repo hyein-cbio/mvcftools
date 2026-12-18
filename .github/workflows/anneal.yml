@@ -1,0 +1,43 @@
+name: Google Anneal (experimental)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scalar-model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install cargo-anneal and its pinned toolchain
+        run: |
+          test "$(uname -m)" = x86_64
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 install --locked --version '=0.2.0-alpha.19' cargo-anneal
+          cargo anneal --version
+          cargo anneal setup
+      - name: Verify the selected Rust bit model
+        working-directory: proofs/anneal
+        run: |
+          cargo anneal verify --request request.json --receipt-out "$RUNNER_TEMP/receipt.json"
+      - name: Save the successful verification receipt
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: anneal-receipt-${{ github.sha }}
+          path: ${{ runner.temp }}/receipt.json
+          if-no-files-found: error
+          retention-days: 30
