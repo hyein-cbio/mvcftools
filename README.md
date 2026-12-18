@@ -6,7 +6,7 @@ Experimental Rust CLI for sparse, bit-exact substitutions between Safetensors ch
 
 ## Quick start
 
-Use a Rust 2024 toolchain (tested with 1.95). Native compression and indexing use noodles. HTSlib is optional for external queries and compatibility tests. Use fresh output paths. Keep checkpoint inputs immutable during all operations: files are memory-mapped.
+Use a Rust 2024 toolchain (tested with 1.95). Native compression and indexing use noodles. HTSlib is optional for external queries and compatibility tests. Use fresh output paths. Keep checkpoint inputs immutable during all operations. On Unix, output files and staged checkpoint directories created via `-o` or `index` request owner-only permissions (`0600` / `0700`); `umask` may restrict these further.
 
 ```bash
 cargo build --release --locked
@@ -44,8 +44,10 @@ filename. Only process trusted local inputs (shards may be cache symlinks).
 The reference and variant may use different layouts. Output follows the
 reference: a new file or a new directory containing shards and the index,
 **not** tokenizer, configuration or other model files. Plan for one full
-output checkpoint of free space. Diff uses mapped inputs and may have high
-resident memory usage. See [measurements and reproduction](bench/README.md).
+output checkpoint of free space. Diff streams tensor data in two 1 MiB buffers,
+caching up to 8 MiB of text records. If the cache fills, it re-reads only
+changed 64 KiB blocks using a bitmap (two bytes per started MiB per tensor).
+See [measurements and reproduction](bench/README.md).
 
 ## Inspect and validate
 
@@ -71,11 +73,13 @@ A streaming command may emit partial stdout before reporting an error; use
 ordering, unique coordinates, hexadecimal widths, nonidentical alleles and
 duplicate INFO keys, declared INFO types/cardinalities and complete patch counts.
 Undeclared INFO keys are allowed.
-With `--reference`, these four commands also hash the entire reference and check
-each selected row's tensor name, position, allele width and REF bytes. The mapped
-reference must stay immutable. Only `validate --reference` and `apply` verify
-the reconstructed target digest of a complete patch. Structure-only validation
-does not check target bits. A partial patch has no target commitment.
+With `--reference`, these four commands also hash the entire reference in 1 MiB
+streaming chunks and check each selected row's tensor name, position, allele
+width and REF bytes. For `view`, `query` and `stats`, nearby REF lookups
+share one 64 KiB block. Keep the reference immutable during verification. Only
+`validate --reference` and `apply` verify the reconstructed target digest of a
+complete patch. Structure-only validation does not check target bits. A partial
+patch has no target commitment.
 
 **view** defaults to a human-readable tab-separated table. Use `--format mvcf`
 to preserve the wire format and all annotations for downstream apply or indexing.

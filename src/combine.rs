@@ -1,3 +1,4 @@
+use crate::info::{Schema, declaration};
 use crate::patch::{Patch, Record, write_header};
 use anyhow::{Result, ensure};
 use std::{
@@ -13,12 +14,31 @@ pub enum Mode {
     Merge,
 }
 
+type Structured<'a> = (&'a str, &'a str, HashMap<&'a str, &'a str>);
+
+fn structured(line: &str) -> Result<Option<Structured<'_>>> {
+    // Unknown metadata is opaque, even when its value looks like a declaration.
+    let Some((kind @ ("##INFO" | "##FILTER"), raw)) = line.split_once('=') else {
+        return Ok(None);
+    };
+    let (id, attrs) = declaration(raw)?;
+    Ok(Some((kind, id, attrs)))
+}
+
 fn headers(inputs: &[Patch], mode: Mode) -> Result<Vec<String>> {
     let mut seen = HashSet::new();
     let mut definitions = HashMap::new();
     let mut result = Vec::new();
     for (i, p) in inputs.iter().enumerate() {
+        let mut local = HashSet::new();
         for line in &p.header {
+            let parsed = structured(line)?;
+            if let Some((kind, id, _)) = &parsed {
+                ensure!(
+                    local.insert((*kind, *id)),
+                    "duplicate declaration: {kind} {id}"
+                );
+            }
             if i > 0
                 && (mode == Mode::Intersect
                     || (mode == Mode::Annotate && !line.starts_with("##INFO=")))
@@ -28,12 +48,12 @@ fn headers(inputs: &[Patch], mode: Mode) -> Result<Vec<String>> {
             if !seen.insert(line) {
                 continue;
             }
-            if let Some((kind, rest)) = line.split_once("=<ID=") {
-                let id = rest.split([',', '>']).next().unwrap();
-                ensure!(
-                    definitions.insert((kind, id), line).is_none(),
-                    "conflicting declaration: {kind} {id}"
-                );
+            if let Some((kind, id, attrs)) = parsed {
+                if let Some(prev) = definitions.get(&(kind, id)) {
+                    ensure!(prev == &attrs, "conflicting declaration: {kind} {id}");
+                    continue;
+                }
+                definitions.insert((kind, id), attrs);
             }
             result.push(line.clone());
         }
@@ -65,7 +85,13 @@ fn add_info(dest: &mut String, src: &str) -> Result<()> {
     Ok(())
 }
 
-fn combine(group: &[(usize, Record)], n: usize, mode: Mode, w: &mut dyn Write) -> Result<()> {
+fn combine(
+    group: &[(usize, Record)],
+    n: usize,
+    mode: Mode,
+    schema: &Schema,
+    w: &mut dyn Write,
+) -> Result<()> {
     let (first, r) = &group[0];
     let (name, pos) = r.key();
     let mut fields = r.fields.clone();
@@ -101,6 +127,7 @@ fn combine(group: &[(usize, Record)], n: usize, mode: Mode, w: &mut dyn Write) -
         || (mode == Mode::Intersect && exact)
         || (mode == Mode::Annotate && *first == 0)
     {
+        schema.check(&fields[7])?;
         Record { fields, pos }.emit(w)?;
     }
     Ok(())
@@ -126,7 +153,12 @@ pub fn run(paths: &[PathBuf], mode: Mode, w: &mut dyn Write) -> Result<()> {
                 && p.rows.digest == inputs[0].rows.digest),
         "patches have different references"
     );
-    write_header(&headers(&inputs, mode)?, w)?;
+    for p in &mut inputs {
+        p.schema = Some(Schema::parse(&p.header)?);
+    }
+    let header = headers(&inputs, mode)?;
+    let schema = Schema::parse(&header)?;
+    write_header(&header, w)?;
     // One lookahead per sorted stream. A group contains all records at one locus.
     let mut heads = inputs
         .iter_mut()
@@ -149,7 +181,7 @@ pub fn run(paths: &[PathBuf], mode: Mode, w: &mut dyn Write) -> Result<()> {
             "inconsistent allele widths for {name}"
         );
         previous = (name, width);
-        combine(&group, inputs.len(), mode, w)?;
+        combine(&group, inputs.len(), mode, &schema, w)?;
     }
     Ok(())
 }

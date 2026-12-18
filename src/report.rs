@@ -1,8 +1,7 @@
 use crate::{
     allele,
-    checkpoint::Checkpoint,
+    checkpoint::{Checkpoint, ElementReader},
     patch::{Input, Patch, Record, Region, write_header},
-    width,
 };
 use anyhow::{Context, Result, bail, ensure};
 use safetensors::Dtype;
@@ -45,7 +44,7 @@ struct Values {
 }
 
 impl Values {
-    fn from(r: &Record, model: Option<&Checkpoint>, bits: bool) -> Result<Self> {
+    fn from(r: &Record, model: Option<&mut ElementReader<'_>>, bits: bool) -> Result<Self> {
         let (name, pos) = r.key();
         let [_, _, _, old, new, _, _, _] = &r.fields;
         let a = u64::from_str_radix(old, 16)?;
@@ -61,33 +60,26 @@ impl Values {
         };
         let nbits = old.len() * 4;
         if let Some(model) = model {
-            let t = model.tensor(name)?;
-            let size = width(name, &t)?;
+            let el = model.element(name, pos)?;
             ensure!(
-                pos <= t.data().len() / size,
-                "{name}:{pos}: POS out of bounds"
-            );
-            ensure!(
-                t.data()[(pos - 1) * size..pos * size] == allele(old, size)?,
+                el.bytes == allele(old, el.bytes.len())?,
                 "{name}:{pos}: REF mismatch"
             );
             let mut i = pos - 1;
             let mut coord = Vec::new();
-            for dim in t.shape().iter().rev() {
+            for dim in el.shape.iter().rev() {
                 coord.push(i % dim);
                 i /= dim;
             }
             coord.reverse();
             v.coord = format!("{coord:?}").replace(' ', "");
-            v.dtype = format!("{:?}", t.dtype());
-            if let (Some(x), Some(y)) = (number(a, t.dtype()), number(b, t.dtype())) {
+            v.dtype = el.dtype.to_string();
+            if let (Some(x), Some(y)) = (number(a, el.dtype), number(b, el.dtype)) {
                 v.old = x.to_string();
                 v.new = y.to_string();
                 v.delta = (y - x).to_string();
-                if matches!(
-                    t.dtype(),
-                    Dtype::BF16 | Dtype::F16 | Dtype::F32 | Dtype::F64
-                ) && (a ^ b) == 1 << (nbits - 1)
+                if matches!(el.dtype, Dtype::BF16 | Dtype::F16 | Dtype::F32 | Dtype::F64)
+                    && (a ^ b) == 1 << (nbits - 1)
                 {
                     v.class = "SIGN";
                 } else if y == 0.0 {
@@ -158,7 +150,7 @@ fn parse_format(mut s: &str) -> Result<Vec<Part>> {
                     | "DELTA"
                     | "TYPE"
                     | "HAMMING"
-            ) || (info && len > 5),
+            ) || (info && len > 5 && &key[5..] != "."),
             "unknown field %{key}"
         );
         parts.push(Part::Field(key.to_string()));
@@ -191,6 +183,7 @@ fn query(parts: &[Part], r: &Record, v: &Values, w: &mut dyn Write) -> Result<()
                     write!(w, "{}", v.distance)?;
                     continue;
                 }
+                _ if info == "." => ".",
                 _ => info
                     .split(';')
                     .find_map(|entry| {
@@ -256,14 +249,19 @@ pub fn run(input: Input, report: Report, w: &mut dyn Write) -> Result<()> {
         )?,
         _ => {}
     }
+    let mut elements = model.as_ref().map(Checkpoint::elements);
     let mut counts = BTreeMap::new();
     let (mut count, mut changes, mut sign, mut zero) = (0u64, 0u64, 0u64, 0u64);
     while let Some(r) = patch.next()? {
         if region.as_ref().is_some_and(|reg| !reg.matches(&r)) {
             continue;
         }
-        let v = Values::from(&r, model.as_ref(), matches!(report, Report::View(_, true)))
-            .with_context(|| format!("{}:{}", r.fields[0], r.pos))?;
+        let v = Values::from(
+            &r,
+            elements.as_mut(),
+            matches!(report, Report::View(_, true)),
+        )
+        .with_context(|| format!("{}:{}", r.fields[0], r.pos))?;
         count += 1;
         match report {
             Report::View(Format::Mvcf, _) => r.emit(w)?,

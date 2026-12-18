@@ -1,4 +1,4 @@
-use crate::{COLUMNS, Rows, valid_name};
+use crate::{COLUMNS, Rows, ensure_absent, trim_line_ending, valid_name};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use flate2::read::MultiGzDecoder;
@@ -36,6 +36,7 @@ impl Output {
             Ok(())
         };
         if let Some(path) = self.output {
+            ensure_absent(&path)?;
             let mut tmp = NamedTempFile::new_in(path.parent().context("invalid output path")?)?;
             write(&mut tmp)?;
             tmp.persist_noclobber(path)?;
@@ -158,8 +159,15 @@ impl<'a> Patch<'a> {
             self.input = Box::new(io::empty());
             return Ok(());
         };
+        let max_pos = 1usize
+            .checked_shl(u32::from(index.min_shift()) + 3 * u32::from(index.depth()))
+            .unwrap_or(usize::MAX);
+        if region.first > max_pos {
+            self.input = Box::new(io::empty());
+            return Ok(());
+        }
         let start = Position::try_from(region.first)?;
-        let interval = if region.last == usize::MAX {
+        let interval = if region.last >= max_pos {
             (start..).into()
         } else {
             (start..=Position::try_from(region.last)?).into()
@@ -175,7 +183,7 @@ impl<'a> Patch<'a> {
             self.rows.finish()?;
             return Ok(None);
         }
-        let line = line.trim_end_matches(['\n', '\r']);
+        let line = trim_line_ending(&line);
         let (_, pos, _, _) = self.rows.parse(line)?.context("unexpected header")?;
         let mut fields = line.split('\t');
         let fields = std::array::from_fn(|_| fields.next().unwrap().to_owned());

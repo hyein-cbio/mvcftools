@@ -121,7 +121,26 @@ fn reports_and_validation() {
             .contains("variants\t2\ntensors\t2\nchanged_bits\t3\nsign_flips\t1")
     );
     assert!(!run(&d, &["query", "p.gz", "-f", "%FOO"]).status.success());
+    assert!(
+        !run(&d, &["query", "p.gz", "-f", "%INFO/."])
+            .status
+            .success()
+    );
     assert!(!run(&d, &["view", "p.gz", "-r", "a:4-3"]).status.success());
+    // Indexed queries beyond CSI's 2^35 geometry match unindexed semantics.
+    for (region, expected) in [
+        ("a:1-34359738368", "4"),
+        ("a:1-34359738369", "4"),
+        ("a:1-99999999999999", "4"),
+        ("a:34359738369", ""),
+        ("a:34359738369-99999999999999", ""),
+    ] {
+        assert_eq!(
+            ok(&d, &["query", "p.gz", "-r", region, "-f", "%POS"]),
+            expected,
+            "{region}"
+        );
+    }
 }
 #[test]
 fn split_intersect_merge_and_apply() {
@@ -321,6 +340,7 @@ fn reject_invalid_index_inputs() {
         text.replace("a\t4", "a\t0"),
         text.replace("a\t4", "z\t1"),
         text.replace("a\t4", "z\t2"),
+        text.replace('\n', "\r\r\n"),
     ] {
         let mut writer = noodles_bgzf::io::Writer::new(Vec::new());
         writer.write_all(bad.as_bytes()).unwrap();
@@ -328,6 +348,24 @@ fn reject_invalid_index_inputs() {
         assert!(!run(&dir, &["index", "bad.gz"]).status.success());
         assert!(!dir.path().join("bad.gz.csi").exists());
     }
+    // Valid CRLF BGZF indexes cleanly; invalid UTF-8 inside valid BGZF fails.
+    let mut writer = noodles_bgzf::io::Writer::new(Vec::new());
+    writer
+        .write_all(text.replace('\n', "\r\n").as_bytes())
+        .unwrap();
+    fs::write(dir.path().join("crlf.gz"), writer.finish().unwrap()).unwrap();
+    assert!(run(&dir, &["index", "crlf.gz"]).status.success());
+    assert!(!run(&dir, &["index", "crlf.gz"]).status.success());
+    let mut writer = noodles_bgzf::io::Writer::new(Vec::new());
+    writer.write_all(&[0xff, 0xfe, b'\n']).unwrap();
+    fs::write(dir.path().join("utf8.gz"), writer.finish().unwrap()).unwrap();
+    let utf8_err = run(&dir, &["index", "utf8.gz"]);
+    assert!(!utf8_err.status.success());
+    assert!(
+        String::from_utf8_lossy(&utf8_err.stderr).contains("UTF-8"),
+        "{:?}",
+        utf8_err
+    );
 }
 
 #[test]

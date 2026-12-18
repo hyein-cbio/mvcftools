@@ -1,5 +1,5 @@
-use crate::Rows;
-use anyhow::{Context, Result};
+use crate::{Rows, ensure_absent, trim_line_ending};
+use anyhow::{Context, Result, ensure};
 use noodles_core::Position;
 use noodles_csi::{
     self as csi,
@@ -8,13 +8,25 @@ use noodles_csi::{
         index::{Header, reference_sequence::bin::Chunk},
     },
 };
-use std::{fs::File, io::BufRead, path::Path};
+use std::{
+    fs::File,
+    io::{BufRead, Read, Seek, SeekFrom},
+    path::Path,
+};
 use tempfile::NamedTempFile;
 
 pub fn build(path: &Path) -> Result<()> {
     let mut dest = path.as_os_str().to_owned();
     dest.push(".csi");
-    let mut reader = noodles_bgzf::io::Reader::new(File::open(path)?);
+    ensure_absent(Path::new(&dest))?;
+    let mut file = File::open(path).with_context(|| path.display().to_string())?;
+    let mut magic = [0u8; 2];
+    ensure!(
+        file.read_exact(&mut magic).is_ok() && magic == [0x1f, 0x8b],
+        "expected BGZF MVCF (use diff -z or bgzip)"
+    );
+    file.seek(SeekFrom::Start(0))?;
+    let mut reader = noodles_bgzf::io::Reader::new(file);
     // Tabix generic, 1-based point intervals: -s 1 -b 2 -e 2.
     let mut header = Header::builder()
         .set_start_position_index(1)
@@ -29,12 +41,12 @@ pub fn build(path: &Path) -> Result<()> {
         line.clear();
         if reader
             .read_line(&mut line)
-            .context("expected BGZF MVCF (use diff -z or bgzip)")?
+            .context("failed to read BGZF MVCF (expected valid UTF-8 BGZF)")?
             == 0
         {
             break;
         }
-        let Some((name, pos, _, _)) = rows.parse(line.trim_end_matches(['\n', '\r']))? else {
+        let Some((name, pos, _, _)) = rows.parse(trim_line_ending(&line))? else {
             continue;
         };
         let pos = Position::try_from(pos)?;

@@ -52,6 +52,7 @@ impl Rows {
                 ensure!(
                     !self.legacy
                         && self.expected.is_none()
+                        && !count.is_empty()
                         && count.bytes().all(|b| b.is_ascii_digit()),
                     "invalid or duplicate variant count"
                 );
@@ -74,7 +75,9 @@ impl Rows {
                 self.digest.push_str(line);
             } else {
                 ensure!(
-                    line.starts_with("##") && !line.starts_with("##fileformat="),
+                    line.starts_with("##")
+                        && !line.starts_with("##fileformat=")
+                        && !line.bytes().any(|b| b.is_ascii_control()),
                     "line {n}: invalid header"
                 );
             }
@@ -85,11 +88,11 @@ impl Rows {
         let [
             Some(name),
             Some(raw),
-            Some(_),
+            Some(id),
             Some(old),
             Some(new),
-            Some(_),
-            Some(_),
+            Some(qual),
+            Some(filter),
             Some(info),
             None,
         ] = std::array::from_fn(|_| fields.next())
@@ -97,6 +100,12 @@ impl Rows {
             anyhow::bail!("line {n}: expected eight columns");
         };
         valid_name(name)?;
+        ensure!(
+            ![id, qual, filter, info]
+                .iter()
+                .any(|col| col.is_empty() || col.bytes().any(|b| b.is_ascii_control())),
+            "line {n}: empty or control-character column"
+        );
         ensure!(
             matches!(old.len(), 2 | 4 | 8 | 16)
                 && old.len() == new.len()

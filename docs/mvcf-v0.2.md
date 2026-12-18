@@ -29,7 +29,8 @@ changing from one zero byte to one byte of value 1.
 - Every file MUST specify exactly one reference digest. Digests are 64
   lowercase hexadecimal digits. Metadata order after the version is immaterial.
 - Complete files MUST have one target digest and one unsigned decimal u64
-  variant_count, including zero. Count data rows, not headers.
+  variant_count, including zero. Readers accept leading zeros in the count;
+  writers should omit them. Count data rows, not headers.
 - Derived files lacking a target commitment MUST instead declare
   `##partial=true` and omit both target fields. A partial patch can be
   applied but cannot establish completeness. Do not silently downgrade a
@@ -79,8 +80,9 @@ padding, shard identifier, number of tensors or final terminator.
 3. For each tensor append blob(key), blob(dtype), rank, each dimension in
    order, then blob(raw contiguous little-endian tensor data). The dtype is
    its exact ASCII Safetensors label. The implementation supports byte-aligned
-   labels BOOL, U8, I8, F8_E5M2, F8_E4M3, F8_E8M0, F8_E4M3FNUZ, I16, U16,
-   F16, BF16, I32, U32, F32, C64, F64, I64 and U64. Packed types are excluded.
+   labels BOOL, U8, I8, F8_E5M2, F8_E4M3, F8_E8M0, F8_E4M3FNUZ, F8_E5M2FNUZ,
+   I16, U16, F16, BF16, I32, U32, F32, C64, F64, I64 and U64. Packed types are
+   excluded.
 4. Finalize and hex encode. Ignore shard order, layout, JSON formatting,
    Safetensors metadata and all non-tensor files. Hash the target identically.
 

@@ -1,7 +1,10 @@
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
-use safetensors::tensor::TensorView;
-use std::{io, path::PathBuf};
+use safetensors::Dtype;
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 mod checkpoint;
 
 mod combine;
@@ -26,7 +29,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Write sorted MVCF to stdout. Inputs must remain unchanged while mapped.
+    /// Write sorted MVCF to stdout. Keep checkpoint inputs immutable.
     Diff {
         reference: PathBuf,
         variant: PathBuf,
@@ -168,14 +171,27 @@ fn valid_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn width(name: &str, tensor: &TensorView<'_>) -> Result<usize> {
+fn width(name: &str, dtype: Dtype) -> Result<usize> {
     valid_name(name)?;
-    let bits = tensor.dtype().bitsize();
+    let bits = dtype.bitsize();
     ensure!(
-        bits.is_multiple_of(8) && bits > 0,
-        "{name}: packed dtype unsupported"
+        matches!(bits, 8 | 16 | 32 | 64),
+        "{name}: unsupported dtype width"
     );
     Ok(bits / 8)
+}
+
+fn ensure_absent(path: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => anyhow::bail!("output already exists: {}", path.display()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn trim_line_ending(line: &str) -> &str {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    line.strip_suffix('\r').unwrap_or(line)
 }
 
 fn allele(s: &str, size: usize) -> Result<Vec<u8>> {

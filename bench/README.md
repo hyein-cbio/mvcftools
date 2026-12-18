@@ -1,6 +1,6 @@
 # Local checkpoint measurements
 
-One run on Apple M5 Pro, macOS arm64, release build (Rust 1.95).
+Single-run measurements on Apple M5 Pro, macOS arm64, release build (Rust 1.95).
 Reference: Qwen/Qwen3.5-4B, revision
 `851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a`. These are **synthetic edits**
 to real checkpoint bytes, not a training or inference experiment. Numbers
@@ -17,15 +17,25 @@ comparison matched each reconstructed shard and index against the variant.
 
 | Command | Wall seconds | Peak RSS (MiB) |
 |---|---:|---:|
-| diff -z | 24.088 | 17,778.92 |
-| index | 0.004 | 3.05 |
-| stats | 0.002 | 2.64 |
-| validate --reference | 6.305 | 4.95 |
-| apply | 11.751 | 4.98 |
+| diff -z (previous mapped scan) | 24.088 | 17,778.92 |
+| diff -z (streaming) | 7.143 | 6.58 |
+| index | 0.003 | 3.11 |
+| stats | 0.002 | 2.67 |
+| validate --reference | 6.386 | 4.92 |
+| apply | 12.877 | 5.02 |
 
-RSS includes resident mapped pages. Diff maps and touches both inputs;
-it is **not** bounded-memory. Apply and reference validation stream data in
-1 MiB blocks. The timings exclude fixture preparation and independent
+The first row is the historical baseline for the same fixture. RSS includes
+resident mapped pages, not the virtual size of the mappings. Checkpoints are
+no longer memory-mapped: headers are read into memory and full scans
+stream through 1 MiB buffers. Diff compares and hashes in canonical tensor
+order in one pass for this sparse fixture.
+If the uncompressed records exceed the 8 MiB cache budget, diff discards the
+cache and re-reads changed 64 KiB blocks after writing the header. The bitmap
+costs two bytes per started MiB per tensor. Dense changes can require a full
+second read. Neither path spools records to disk.
+
+Reports with a reference stream its digest, then cache one 64 KiB block
+for selected REF lookups. The timings exclude fixture preparation and independent
 comparison. Identical shard bytes are expected here because layout and
 metadata were unchanged; only tensor contents are guaranteed in general.
 
