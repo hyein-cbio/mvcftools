@@ -1,10 +1,11 @@
 use crate::{
-    allele, map_file,
+    allele,
+    checkpoint::Checkpoint,
     patch::{Input, Patch, Record, Region, write_header},
-    reference_header, width,
+    width,
 };
 use anyhow::{Context, Result, bail, ensure};
-use safetensors::{Dtype, SafeTensors};
+use safetensors::Dtype;
 use std::{collections::BTreeMap, fs::File, io::Write, path::Path};
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -44,7 +45,7 @@ struct Values {
 }
 
 impl Values {
-    fn from(r: &Record, model: Option<&SafeTensors>, bits: bool) -> Result<Self> {
+    fn from(r: &Record, model: Option<&Checkpoint>, bits: bool) -> Result<Self> {
         let (name, pos) = r.key();
         let [_, _, _, old, new, _, _, _] = &r.fields;
         let a = u64::from_str_radix(old, 16)?;
@@ -208,6 +209,9 @@ pub fn run(input: Input, report: Report, w: &mut dyn Write) -> Result<()> {
     let region = input.region.as_deref().map(Region::parse).transpose()?;
     let mut indexed;
     let mut patch = Patch::open(&input.patch)?;
+    if matches!(report, Report::Validate) {
+        patch.schema = Some(crate::info::Schema::parse(&patch.header)?);
+    }
     if let Some(reg) = &region
         && input.patch != Path::new("-")
     {
@@ -218,21 +222,32 @@ pub fn run(input: Input, report: Report, w: &mut dyn Write) -> Result<()> {
             patch.seek(&mut indexed, &input.patch, reg)?;
         }
     }
-    let bytes = input.reference.as_deref().map(map_file).transpose()?;
-    let model = if let Some(bytes) = bytes.as_ref() {
-        ensure!(
-            reference_header(bytes) == patch.rows.digest,
-            "mismatched reference SHA-256"
-        );
-        Some(SafeTensors::deserialize(bytes)?)
-    } else {
-        None
-    };
+    let model = input
+        .reference
+        .as_deref()
+        .map(Checkpoint::open)
+        .transpose()?;
+    if let Some(m) = &model {
+        if matches!(report, Report::Validate) {
+            let n = m.restore(&mut patch, None)?;
+            let status = if patch.rows.target.is_some() {
+                "reference and target verified"
+            } else {
+                "reference verified; no target commitment"
+            };
+            writeln!(w, "OK\t{n} variants\t{status}")?;
+            return Ok(());
+        }
+        m.check_reference(&patch.rows)?;
+    }
     let mut parts = Vec::new();
     match &report {
         Report::Query(template) => parts = parse_format(template)?,
         Report::View(Format::Mvcf, bits) => {
             ensure!(!bits, "--bits requires table output");
+            if region.is_some() {
+                crate::patch::make_partial(&mut patch.header);
+            }
             write_header(&patch.header, w)?;
         }
         Report::View(Format::Table, _) => writeln!(
@@ -290,15 +305,7 @@ pub fn run(input: Input, report: Report, w: &mut dyn Write) -> Result<()> {
         }
     }
     if matches!(report, Report::Validate) {
-        writeln!(
-            w,
-            "OK\t{count} variants\t{}",
-            if model.is_some() {
-                "reference verified"
-            } else {
-                "structure only"
-            }
-        )?;
+        writeln!(w, "OK\t{count} variants\tstructure only")?;
     }
     Ok(())
 }

@@ -1,24 +1,20 @@
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
-use memmap2::Mmap;
-use safetensors::{SafeTensors, tensor::TensorView};
-use sha2::{Digest, Sha256};
-use std::{
-    fs::File,
-    io::{self, BufRead, Write},
-    path::{Path, PathBuf},
-};
-use tempfile::NamedTempFile;
+use safetensors::tensor::TensorView;
+use std::{io, path::PathBuf};
+mod checkpoint;
 
 mod combine;
 mod index;
+mod info;
 mod patch;
 mod report;
 use patch::{Input, Output};
 mod rows;
 use rows::Rows;
 
-const VERSION: &str = "##fileformat=MVCFv0.1";
+const VERSION: &str = "##fileformat=MVCFv0.2";
+const LEGACY: &str = "##fileformat=MVCFv0.1";
 const COLUMNS: &str = "#TENSOR\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO";
 
 #[derive(Parser)]
@@ -144,37 +140,21 @@ fn main() -> Result<()> {
             variant,
             out,
         } => {
-            let (reference, variant) = (map_file(&reference)?, map_file(&variant)?);
-            out.write(|w| diff(&reference, &variant, w))?;
+            let base = checkpoint::Checkpoint::open(&reference)?;
+            let target = checkpoint::Checkpoint::open(&variant)?;
+            out.write(|w| checkpoint::diff(&base, &target, w))?;
         }
         Command::Apply {
             reference,
             patch,
             output,
         } => {
-            let mut bytes = std::fs::read(reference)?;
-            apply(&mut bytes, patch::reader(&patch)?)?;
-            let mut tmp = NamedTempFile::new_in(output.parent().unwrap_or(Path::new(".")))?;
-            tmp.write_all(&bytes)?;
-            tmp.persist_noclobber(output)?;
+            let base = checkpoint::Checkpoint::open(&reference)?;
+            let mut patch = patch::Patch::open(&patch)?;
+            base.restore(&mut patch, Some(&output))?;
         }
     }
     Ok(())
-}
-
-fn map_file(path: &Path) -> Result<Mmap> {
-    let file = File::open(path).with_context(|| path.display().to_string())?;
-    // SAFETY: checkpoint inputs must remain immutable for the lifetime of the map.
-    Ok(unsafe { Mmap::map(&file)? })
-}
-
-fn reference_header(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut header = String::from("##reference_sha256=");
-    for byte in Sha256::digest(bytes) {
-        write!(header, "{byte:02x}").unwrap();
-    }
-    header
 }
 
 fn valid_name(name: &str) -> Result<()> {
@@ -198,49 +178,6 @@ fn width(name: &str, tensor: &TensorView<'_>) -> Result<usize> {
     Ok(bits / 8)
 }
 
-fn diff(reference: &[u8], variant: &[u8], out: &mut dyn Write) -> Result<()> {
-    let base = SafeTensors::deserialize(reference)?;
-    let target = SafeTensors::deserialize(variant)?;
-    let mut names = base.names();
-    names.sort_unstable();
-    ensure!(names.len() == target.len(), "tensor count mismatch");
-    for name in &names {
-        let (a, b) = (base.tensor(name)?, target.tensor(name)?);
-        width(name, &a)?;
-        ensure!(
-            a.shape() == b.shape() && a.dtype() == b.dtype(),
-            "{name}: shape or dtype mismatch"
-        );
-    }
-    writeln!(out, "{VERSION}\n{}\n{COLUMNS}", reference_header(reference))?;
-    for name in names {
-        let (a, b) = (base.tensor(name)?, target.tensor(name)?);
-        let size = width(name, &a)?;
-        if a.data() == b.data() {
-            continue;
-        }
-        for (i, (old, new)) in a
-            .data()
-            .chunks_exact(size)
-            .zip(b.data().chunks_exact(size))
-            .enumerate()
-        {
-            if old == new {
-                continue;
-            }
-            write!(out, "{name}\t{}\t.", i + 1)?;
-            for value in [old, new] {
-                write!(out, "\t")?;
-                for byte in value.iter().rev() {
-                    write!(out, "{byte:02x}")?;
-                }
-            }
-            writeln!(out, "\t.\tPASS\t.")?;
-        }
-    }
-    Ok(())
-}
-
 fn allele(s: &str, size: usize) -> Result<Vec<u8>> {
     ensure!(s.len() == 2 * size && s.is_ascii(), "wrong allele width");
     (0..size)
@@ -254,41 +191,4 @@ fn allele(s: &str, size: usize) -> Result<Vec<u8>> {
             Ok(u8::from_str_radix(pair, 16)?)
         })
         .collect()
-}
-
-fn apply(bytes: &mut [u8], reader: impl BufRead) -> Result<()> {
-    // Keep only offsets so the immutable Safetensors borrow ends before editing.
-    let model = SafeTensors::deserialize(bytes)?;
-    let mut layout = std::collections::HashMap::new();
-    for name in model.names() {
-        let t = model.tensor(name)?;
-        let offset = t.data().as_ptr() as usize - bytes.as_ptr() as usize;
-        layout.insert(name.to_owned(), (offset, t.data().len(), width(name, &t)?));
-    }
-    let mut rows = Rows::default();
-    for line in reader.lines() {
-        let line = line?;
-        let Some((name, pos, old, new)) = rows.parse(&line)? else {
-            if line == COLUMNS {
-                ensure!(
-                    rows.digest == reference_header(bytes),
-                    "mismatched reference SHA-256"
-                );
-            }
-            continue;
-        };
-        let n = rows.n;
-        let &(offset, len, size) = layout
-            .get(name)
-            .with_context(|| format!("line {n}: unknown tensor {name}"))?;
-        ensure!(pos > 0 && pos <= len / size, "line {n}: POS out of bounds");
-        let start = offset + (pos - 1) * size;
-        let slot = &mut bytes[start..start + size];
-        ensure!(slot == allele(old, size)?, "line {n}: REF mismatch");
-        let alt = allele(new, size)?;
-        ensure!(slot != alt, "line {n}: unchanged allele");
-        slot.copy_from_slice(&alt);
-    }
-    rows.finish()?;
-    Ok(())
 }

@@ -2,11 +2,11 @@
 
 [MIT License](LICENSE)
 
-Experimental Rust CLI for sparse, bit-exact substitutions between two single-file Safetensors checkpoints. Not genomic VCF or a proposed standard.
+Experimental Rust CLI for sparse, bit-exact substitutions between Safetensors checkpoints (single file or sharded). Not genomic VCF or a proposed standard.
 
 ## Quick start
 
-Use a Rust 2024 toolchain (tested with 1.95). Native compression and indexing use noodles. HTSlib is optional for external queries and compatibility tests. Use fresh output paths. Keep input files immutable during diff: both are memory-mapped.
+Use a Rust 2024 toolchain (tested with 1.95). Native compression and indexing use noodles. HTSlib is optional for external queries and compatibility tests. Use fresh output paths. Keep checkpoint inputs immutable during all operations: files are memory-mapped.
 
 ```bash
 cargo build --release --locked
@@ -28,7 +28,24 @@ tabix -C -s 1 -b 2 -e 2 external.mvcf.gz
 
 Compression is explicit: without `-z`, diff emits plain text regardless of filename. Omitting `-o` writes to stdout. Index requires BGZF (not ordinary gzip), validates headers and ordered coordinates, and creates `<path>.csi` without overwriting. It does not check alleles against a checkpoint. Rebuild the index after any change to the compressed file. Native CSI uses min_shift 14 and depth 7.
 
-Use generic Tabix point indexing, not the VCF preset. CSI coordinate limits depend on HTSlib settings. Plain text works without HTSlib. Apply reads the whole reference into RAM, streams plain/gzip/BGZF rows and publishes a new file only after validation. It never overwrites an existing file.
+Use generic Tabix point indexing, not the VCF preset. CSI coordinate limits depend on HTSlib settings. Plain text works without HTSlib. Apply streams tensor data through a 1 MiB buffer. It stages a new checkpoint beside the output and publishes only after validation. It never overwrites an existing checkpoint.
+
+## Sharded checkpoints
+
+```bash
+mvcftools diff base/ variant/ -z -o changes.mvcf.gz
+mvcftools validate changes.mvcf.gz --reference base/model.safetensors.index.json
+mvcftools apply base/ changes.mvcf.gz -o restored/
+```
+
+Pass a directory containing `model.safetensors.index.json`, a JSON index path,
+or a single Safetensors file. The index must map every tensor to a flat shard
+filename. Only process trusted local inputs (shards may be cache symlinks).
+The reference and variant may use different layouts. Output follows the
+reference: a new file or a new directory containing shards and the index,
+**not** tokenizer, configuration or other model files. Plan for one full
+output checkpoint of free space. Diff uses mapped inputs and may have high
+resident memory usage. See [measurements and reproduction](bench/README.md).
 
 ## Inspect and validate
 
@@ -52,11 +69,13 @@ A streaming command may emit partial stdout before reporting an error; use
 
 **validate** scans the entire file for structural errors, including the header,
 ordering, unique coordinates, hexadecimal widths, nonidentical alleles and
-duplicate INFO keys. It does not type-check annotation declarations.
+duplicate INFO keys, declared INFO types/cardinalities and complete patch counts.
+Undeclared INFO keys are allowed.
 With `--reference`, these four commands also hash the entire reference and check
 each selected row's tensor name, position, allele width and REF bytes. The mapped
-reference must stay immutable. Only validate checks the whole patch regardless
-of region. A digest match does not prove that the patch is complete.
+reference must stay immutable. Only `validate --reference` and `apply` verify
+the reconstructed target digest of a complete patch. Structure-only validation
+does not check target bits. A partial patch has no target commitment.
 
 **view** defaults to a human-readable tab-separated table. Use `--format mvcf`
 to preserve the wire format and all annotations for downstream apply or indexing.
@@ -93,7 +112,7 @@ tensor, POS and both alleles, ignoring hex case.
 - **annotate** keeps the primary patch and joins INFO entries from exact
   matches. It also copies the annotation patch's INFO declarations.
 - **isec** retains only exact variants common to all inputs, taking the
-  complete row and header from the first input.
+  complete row and annotation metadata from the first input.
 - **merge** emits the sorted union, coalescing identical calls. Different
   ALT bits at one locus, conflicting nonmissing ID/QUAL/FILTER values,
   conflicting INFO values or incompatible declarations are errors.
@@ -101,23 +120,18 @@ tensor, POS and both alleles, ignoring hex case.
 INFO is a semicolon-separated list of unique flags or KEY=value entries.
 A dot means no annotation. The tools do not infer biological meaning.
 
-## Experimental wire format (v0.1)
+## Experimental wire format (MVCF v0.2)
 
-Tab-separated UTF-8 lines. The reference SHA-256 covers the exact original file, including its header. Example with a placeholder digest:
+See the [independent specification and test vector](docs/mvcf-v0.2.md).
+Diff emits a canonical reference SHA-256, target tensor SHA-256 and row count.
+These ignore sharding and container metadata. The guarantee is exact target
+**tensor bits**, not identical target files. Legacy v0.1 patches still use
+the exact single-file reference digest. Never mix versions in set operations.
 
-```tsv
-##fileformat=MVCFv0.1
-##reference_sha256=<64 lowercase hex digits>
-##INFO=<ID=LAB,Number=1,Type=String,Description="Source lab">
-#TENSOR	POS	ID	REF	ALT	QUAL	FILTER	INFO
-layer.weight	4	.	0000	8000	.	PASS	LAB=demo
-```
-
-- Sort by exact tensor key (printable ASCII excluding spaces, colon and #), then strictly increasing **1-based row-major element position**. For shape [2,2], POS 4 means zero-based [1,1]. A scalar has POS 1.
-- REF and ALT are raw bits in most-significant-digit-first hex. Width and shape come from each reference tensor. No numeric conversion. Byte-aligned dtypes only; no packed sub-byte formats, resharding, architecture edits or runtime hooks.
-- Apply checks the reference digest and REF bits. It ignores annotation declarations, ID, QUAL, FILTER and INFO; **all rows apply**, including non-PASS. Annotation values do not alter the replacement operation.
-- Missing positions inherit reference bits. A subset is a valid partial patch: verify the complete patch separately before distribution. The reference digest does not authenticate the patch.
-- Tensor keys, shapes and dtypes must match. The guarantee is target **tensor bits**, not target file bytes: output keeps the reference metadata and layout. Dense edits can produce very large text files.
+Region extraction, isec and merge explicitly mark v0.2 results partial instead
+of carrying stale target hashes. Annotate preserves the primary target.
+Missing positions inherit the reference; all rows apply regardless of FILTER.
+For dense edits, a full checkpoint may be smaller than the patch.
 
 ## Verification scope
 

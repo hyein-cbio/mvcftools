@@ -43,8 +43,9 @@ model, **not** the production diff/apply implementation.
 On success, download the JSON receipt from the Google Anneal workflow run
 (artifact anneal-receipt-<commit SHA>, retained 30 days). Inspect its scope,
 assumptions and tool versions. A failed verifier or setup step fails this
-workflow; it is not treated as a pass. Keep this check optional in branch
-protection until a native run has been reviewed.
+workflow; it is not treated as a pass. The [initial native run](https://github.com/hyein-cbio/mvcftools/actions/runs/50373938630)
+reported `selected_unit_verified` for `roundtrip` with no taint reasons.
+The scope does not include the v0.2 digest, shard handling or INFO validation.
 
 ## Production code
 

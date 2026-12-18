@@ -116,6 +116,7 @@ impl Record {
 pub struct Patch<'a> {
     pub header: Vec<String>,
     pub rows: Rows,
+    pub schema: Option<crate::info::Schema>,
     input: Box<dyn BufRead + 'a>,
 }
 
@@ -131,6 +132,7 @@ impl<'a> Patch<'a> {
                 return Ok(Self {
                     rows,
                     header,
+                    schema: None,
                     input,
                 });
             }
@@ -148,6 +150,7 @@ impl<'a> Patch<'a> {
     ) -> Result<()> {
         let mut file = path.as_os_str().to_owned();
         file.push(".csi");
+        self.rows.indexed_subset();
         let index = csi::fs::read(file)?;
         let header = index.header().context("CSI has no tabix header")?;
         let names = header.reference_sequence_names();
@@ -169,15 +172,30 @@ impl<'a> Patch<'a> {
     pub fn next(&mut self) -> Result<Option<Record>> {
         let mut line = String::new();
         if self.input.read_line(&mut line)? == 0 {
+            self.rows.finish()?;
             return Ok(None);
         }
         let line = line.trim_end_matches(['\n', '\r']);
         let (_, pos, _, _) = self.rows.parse(line)?.context("unexpected header")?;
         let mut fields = line.split('\t');
-        Ok(Some(Record {
-            fields: std::array::from_fn(|_| fields.next().unwrap().to_owned()),
-            pos,
-        }))
+        let fields = std::array::from_fn(|_| fields.next().unwrap().to_owned());
+        if let Some(schema) = &self.schema {
+            schema
+                .check(&fields[7])
+                .with_context(|| format!("line {}", self.rows.n))?;
+        }
+        Ok(Some(Record { fields, pos }))
+    }
+}
+
+pub fn make_partial(header: &mut Vec<String>) {
+    if header[0] == crate::VERSION {
+        header.retain(|s| {
+            !s.starts_with("##target_tensor_sha256=")
+                && !s.starts_with("##variant_count=")
+                && !s.starts_with("##partial=")
+        });
+        header.push("##partial=true".into());
     }
 }
 

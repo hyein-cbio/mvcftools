@@ -6,6 +6,11 @@ use anyhow::{Context, Result, ensure};
 pub struct Rows {
     pub n: usize,
     pub digest: String,
+    pub legacy: bool,
+    pub target: Option<String>,
+    expected: Option<u64>,
+    seen: u64,
+    partial: bool,
     columns: bool,
     previous: (String, usize),
     allele_width: usize,
@@ -18,13 +23,45 @@ impl Rows {
         self.n += 1;
         let n = self.n;
         if n == 1 {
-            ensure!(line == VERSION, "expected {VERSION}");
+            self.legacy = line == crate::LEGACY;
+            ensure!(self.legacy || line == VERSION, "expected {VERSION}");
             return Ok(None);
         }
         if !self.columns {
             if line == COLUMNS {
                 ensure!(!self.digest.is_empty(), "missing reference SHA-256");
+                ensure!(
+                    self.legacy
+                        || (self.partial && self.target.is_none() && self.expected.is_none())
+                        || (!self.partial && self.target.is_some() && self.expected.is_some()),
+                    "missing or conflicting target metadata"
+                );
                 self.columns = true;
+            } else if let Some(target) = line.strip_prefix("##target_tensor_sha256=") {
+                ensure!(
+                    !self.legacy
+                        && self.target.is_none()
+                        && target.len() == 64
+                        && target
+                            .bytes()
+                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+                    "invalid or duplicate target digest"
+                );
+                self.target = Some(target.into());
+            } else if let Some(count) = line.strip_prefix("##variant_count=") {
+                ensure!(
+                    !self.legacy
+                        && self.expected.is_none()
+                        && count.bytes().all(|b| b.is_ascii_digit()),
+                    "invalid or duplicate variant count"
+                );
+                self.expected = Some(count.parse()?);
+            } else if line.starts_with("##partial=") {
+                ensure!(
+                    !self.legacy && !self.partial && line == "##partial=true",
+                    "invalid or duplicate partial marker"
+                );
+                self.partial = true;
             } else if let Some(hash) = line.strip_prefix("##reference_sha256=") {
                 ensure!(
                     self.digest.is_empty()
@@ -36,7 +73,10 @@ impl Rows {
                 );
                 self.digest.push_str(line);
             } else {
-                ensure!(line.starts_with("##"), "line {n}: invalid header");
+                ensure!(
+                    line.starts_with("##") && !line.starts_with("##fileformat="),
+                    "line {n}: invalid header"
+                );
             }
             return Ok(None);
         }
@@ -99,10 +139,18 @@ impl Rows {
             self.previous.0.push_str(name);
         }
         self.previous.1 = pos;
+        self.seen += 1;
         Ok(Some((name, pos, old, new)))
     }
 
-    pub fn finish(self) -> Result<()> {
+    pub fn indexed_subset(&mut self) {
+        self.expected = None;
+    }
+
+    pub fn finish(&self) -> Result<()> {
+        if let Some(n) = self.expected {
+            ensure!(self.seen == n, "expected {n} variants, read {}", self.seen);
+        }
         ensure!(self.columns, "missing column header");
         Ok(())
     }
