@@ -38,6 +38,9 @@ fn headers(inputs: &[Patch], mode: Mode) -> Result<Vec<String>> {
             result.push(line.clone());
         }
     }
+    if mode != Mode::Annotate {
+        crate::patch::make_partial(&mut result);
+    }
     Ok(result)
 }
 
@@ -119,7 +122,8 @@ pub fn run(paths: &[PathBuf], mode: Mode, w: &mut dyn Write) -> Result<()> {
     ensure!(
         inputs
             .iter()
-            .all(|p| p.rows.digest == inputs[0].rows.digest),
+            .all(|p| p.rows.legacy == inputs[0].rows.legacy
+                && p.rows.digest == inputs[0].rows.digest),
         "patches have different references"
     );
     write_header(&headers(&inputs, mode)?, w)?;

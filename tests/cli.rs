@@ -83,7 +83,7 @@ fn reports_and_validation() {
     ok(&d, &["index", "p.gz"]);
     assert_eq!(
         ok(&d, &["validate", "p.gz", "--reference", "ref"]),
-        "OK\t2 variants\treference verified\n"
+        "OK\t2 variants\treference and target verified\n"
     );
     assert!(
         !run(&d, &["validate", "p.gz", "--reference", "alt"])
@@ -133,7 +133,12 @@ fn split_intersect_merge_and_apply() {
     }
     let a = fs::read_to_string(d.path().join("a")).unwrap();
     assert_eq!(ok(&d, &["isec", "all", "a"]), a);
-    assert_eq!(ok(&d, &["merge", "z", "a", "all"]), p);
+    let union = ok(&d, &["merge", "z", "a", "all"]);
+    assert!(union.contains("##partial=true") && !union.contains("##target_tensor_sha256"));
+    assert_eq!(
+        union.split_once("#TENSOR").unwrap().1,
+        p.split_once("#TENSOR").unwrap().1
+    );
     ok(&d, &["merge", "z", "a", "-z", "-o", "restored.gz"]);
     check_apply(&d, "restored.gz");
     fs::write(d.path().join("other"), a.replace("8000", "7abc")).unwrap();
@@ -236,7 +241,7 @@ fn reject_invalid_without_output() {
 fn large_coordinates_across_blocks() {
     use std::io::Write;
     let dir = fixture();
-    let mut content = patch(&dir);
+    let mut content = patch(&dir).replace("##variant_count=2", "##variant_count=6001");
     let last = "z\t2147483649\t.\t00000000\t00000001\t.\tPASS\t.\n";
     for i in 2..6000 {
         content.push_str(&format!("z\t{i}\t.\t00000000\t00000001\t.\tPASS\t.\n"));
